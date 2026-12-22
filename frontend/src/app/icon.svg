@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="tomatoGrad" x1="12" y1="18" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="55%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <linearGradient id="stemGrad" x1="24" y1="8" x2="40" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+  </defs>
+  <!-- Deep navy rounded container -->
+  <rect width="64" height="64" rx="15" fill="#070e1d" />
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" stroke="#22d3ee" stroke-opacity="0.22" stroke-width="1.5" />
+  <!-- Geometric tomato body -->
+  <path
+    d="M32 20C19.5 20 12 27.2 12 37.2C12 46.8 19.6 54 32 54C44.4 54 52 46.8 52 37.2C52 27.2 44.5 20 32 20Z"
+    fill="url(#tomatoGrad)"
+  />
+  <!-- Minimal crown / stem -->
+  <path
+    d="M32 21V12.5M32 19L23.5 14.5M32 19L40.5 14.5"
+    stroke="url(#stemGrad)"
+    stroke-width="3.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Subtle AI circuit motif inside -->
+  <path
+    d="M23 37H28.5L32 31L35.5 41L38.5 37H41"
+    stroke="#06101f"
+    stroke-width="2.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="22.5" cy="37" r="2.2" fill="#06101f" />
+  <circle cx="41.5" cy="37" r="2.2" fill="#06101f" />
+</svg>
