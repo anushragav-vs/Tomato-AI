@@ -188,6 +188,59 @@ Runs all mandatory eval hooks, normal completion, SSE streaming, tool calling, `
 
 ---
 
+## Access & Test Instructions
+
+- **Local Docker Demo**: Start all 6 services with `docker compose --env-file .env -f infrastructure/docker-compose.yml up -d`.
+  - Admin Dashboard: `http://localhost:3000`
+  - Gateway & Control Plane API: `http://localhost:8000`
+  - Health / Readiness: `http://localhost:8000/health` and `http://localhost:8000/ready`
+- **No hardcoded user login**: Judges do **not** need personal credentials to test the local demo:
+  1. Provision a real team and API key via `POST /api/eval/team` (or click **Provision Eval Key** inside the **API Gateway** Playground view in the dashboard).
+  2. Pass the returned key as `Authorization: Bearer sk-tomato-...` to `POST /v1/chat/completions`.
+- **Production `ADMIN_API_KEY` behavior**:
+  - When `APP_ENV=development` (default local demo), the dashboard can access `/api/*` control-plane routes without manually entering `X-Admin-Key`.
+  - When `APP_ENV=production`, `verify_admin_key` enforces constant-time (`secrets.compare_digest`) validation of the `X-Admin-Key` header and rejects missing/invalid keys with `HTTP 401`.
+- **Never commit `.env`**: Copy `.env.example` to `.env` and supply your own `GEMINI_API_KEY` and `GROQ_API_KEY` locally. When keys are absent and `ALLOW_MOCK_PROVIDERS=true`, mock responses are explicitly tagged with `X-Tomato-Mock: true`.
+
+---
+
+## Feature Status Matrix
+
+| ID | Feature | Status | Notes |
+|---|---|---|---|
+| **M1** | OpenAI-compatible Gateway (`POST /v1/chat/completions`, SSE, tools, 2 live providers) | **Verified** | Live `gemini-flash-latest` & `openai/gpt-oss-120b` (`mock=false`) |
+| **M2** | Routing, Fallback, Retries, Circuit Breaker & `X-Tomato-Chaos` | **Verified** | `cheapest`, `fastest`, `best_quality`; jittered backoff; `Retry-After` budget cap |
+| **M3** | Teams, Hashed API Keys, RPM & Atomic INR/Token Budgets | **Verified** | Redis sliding-window RPM + Lua atomic budget reserve/reconcile |
+| **M4** | Partitioned Semantic Cache | **Verified** | Team/policy/prompt/tools/schema isolation; bypasses high temp, tools, PII, entity IDs |
+| **M5** | Security Guardrails (PII, Blocked Topics, JSON-Schema Repair) | **Verified** | EN + Hindi PII redaction; 0 raw leaks in persisted PG traces; 1-retry schema repair |
+| **M6** | Prompt Registry & Evaluations | **Verified** | Atomic promotion/rollback without redeploy; v1 vs v2 × 2 models eval runs |
+| **M7** | Async Observability (Redis Streams → Trace Worker → PG) | **Verified** | Non-blocking `XADD`; p50/p95 latency, spend by team, error rate, fallbacks |
+| **M8** | Tomato Refund Resolution Agent | **Verified (Mock Data)** | Gateway-only (`/v1/chat/completions`); **simulated orders & refunds only (`is_mock_environment=true`), no real payments** |
+| **G1** | Next.js Admin Dashboard (13 Views) | **Verified** | Custom SVG favicon, grouped sidebar, live Recharts & 4 timing telemetry cards |
+| **G2** | 50-Concurrent SSE Load Test (`p95 gateway overhead < 50 ms`) | **Verified** | **69.16 RPS, p50 = 11.20 ms, p95 = 17.99 ms** (mock providers on real Docker PG+Redis) |
+| **G3** | Shadow Traffic & Comparison Report | **Not Implemented** | Optional stretch requirement |
+| **Bonus** | MCP Server (5 tools via stdio JSON-RPC) | **Verified** | `get_top_spending_team`, `get_team_spend_breakdown`, `get_provider_health`, `promote_prompt`, `promote_prompt_version` |
+| **Bonus** | Hindi PII Detection | **Verified** | Devanagari context-label regex patterns tested |
+| **Bonus** | A/B Split Routing | **Partially Implemented** | Routing split config + UI toggle implemented; dedicated online variant cohort chart not built |
+
+---
+
+## AI Usage Log
+
+This project was developed with AI engineering assistance alongside human architecture, review, and validation:
+
+- **AI tools used**: **ChatGPT** and **Antigravity**.
+- **Where AI assistance was used**:
+  - Scaffolding modular FastAPI, SQLAlchemy, Redis, worker, MCP, and Next.js components.
+  - Debugging Docker build issues (`requirements.txt`, `Dockerfile.frontend` missing `/app/public`, PostgreSQL FK seed ordering, container healthchecks, Next.js `HOSTNAME=0.0.0.0`).
+  - Diagnosing and resolving real upstream model deprecations, Groq `json_schema` normalization, cross-loop `pytest-asyncio` Redis failures, and hot-path G2 latency bottlenecks.
+  - Drafting documentation (`README.md`, `ARCHITECTURE.md`) and regression tests.
+- **Human decisions, review, and verification**:
+  - Defined project scope, competition constraints, architecture priorities, and live provider API key configuration (`.env`).
+  - Reviewed diffs, approved incremental fixes, executed and inspected live Docker Compose runs, verified UI behavior in the browser, enforced security rules (no committed secrets, mock-vs-live transparency), and managed GitHub repository publication.
+
+---
+
 ## Security & Known Limitations
 
 - **PII Redaction**: Regex + Hindi context-label matching is fast and deterministic on the hot path, but **cannot guarantee 100% detection** of obfuscated, misspelled, or free-form contextual personal information. For regulated production workloads, combine with a dedicated NER/DLP classifier.
