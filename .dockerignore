@@ -1,0 +1,29 @@
+# Git & IDE
+.git
+.gitignore
+.vscode
+.idea
+
+# Python caches & virtualenvs
+__pycache__
+*.py[cod]
+*$py.class
+.pytest_cache
+venv
+.venv
+env
+
+# Frontend heavy artifacts (installed inside frontend builder stage)
+frontend/node_modules
+frontend/.next
+frontend/out
+node_modules
+
+# Secrets & local databases
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+*.log
