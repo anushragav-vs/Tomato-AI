@@ -18,12 +18,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY requirements.prod.txt .
 RUN python -m pip install --no-cache-dir \
     --index-url https://pypi.org/simple \
     --default-timeout=120 \
     --retries=5 \
-    -r requirements.txt
+    -r requirements.prod.txt
 
 COPY backend ./backend
 COPY workers ./workers

@@ -1,0 +1,65 @@
+# Tomato AI Platform — Production Caddyfile (Single-Domain Automatic HTTPS)
+# Copy to /etc/caddy/Caddyfile on your Ubuntu 24.04 VM and replace placeholders.
+#
+# Generate bcrypt hash for BASIC_AUTH_HASH:
+#   caddy hash-password --plaintext 'YOUR_STRONG_DASHBOARD_PASSWORD'
+#
+# Required environment variables when running Caddy (or substitute literals directly):
+#   TOMATO_DOMAIN   e.g. tomato.example.com
+#   ADMIN_API_KEY   must match ADMIN_API_KEY in .env (injected server-side, never sent to browser JS)
+#   BASIC_AUTH_USER e.g. admin
+#   BASIC_AUTH_HASH bcrypt output from `caddy hash-password`
+
+{$TOMATO_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # --- Public Health & Readiness Probes ---
+    handle /health {
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    handle /ready {
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    # --- Public Competition Evaluation Hooks (required unauthenticated) ---
+    handle /api/eval/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    # --- Public OpenAI-Compatible Data Plane (Bearer sk-tomato-* auth enforced by backend) ---
+    # flush_interval -1 disables proxy buffering so SSE token streaming flows immediately.
+    handle /v1/* {
+        reverse_proxy 127.0.0.1:8000 {
+            flush_interval -1
+        }
+    }
+
+    # --- Protected Control Plane API ---
+    # Basic Auth gates human access; Caddy injects X-Admin-Key server-side so backend
+    # constant-time verification remains strictly enforced without exposing secrets to browser JS.
+    handle /api/* {
+        basic_auth {
+            {$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+        }
+        reverse_proxy 127.0.0.1:8000 {
+            header_up X-Admin-Key {$ADMIN_API_KEY}
+        }
+    }
+
+    # --- Protected Admin Dashboard (Next.js standalone) ---
+    handle {
+        basic_auth {
+            {$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+        }
+        reverse_proxy 127.0.0.1:3000
+    }
+}

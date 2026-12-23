@@ -2,9 +2,48 @@
 
 from functools import lru_cache
 from typing import List, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def normalize_async_database_url(url: str) -> str:
+    """Normalize PostgreSQL URLs for asyncpg without dropping existing query parameters.
+
+    - Converts postgresql:// or postgres:// -> postgresql+asyncpg://
+    - Converts sslmode=require -> ssl=require (asyncpg expects 'ssl', not 'sslmode')
+    - Drops channel_binding if present (unsupported by asyncpg URL parser)
+    """
+    raw = (url or "").strip()
+    if raw.startswith("sqlite"):
+        return raw
+    if raw.startswith("postgres://"):
+        raw = "postgresql+asyncpg://" + raw[len("postgres://") :]
+    elif raw.startswith("postgresql://"):
+        raw = "postgresql+asyncpg://" + raw[len("postgresql://") :]
+
+    parts = urlsplit(raw)
+    if not parts.query:
+        return raw
+    params = []
+    has_ssl = False
+    for k, v in parse_qsl(parts.query, keep_blank_values=True):
+        kl = k.lower()
+        if kl == "sslmode":
+            if v.lower() in ("require", "verify-ca", "verify-full", "prefer") and not has_ssl:
+                params.append(("ssl", "require"))
+                has_ssl = True
+            elif v.lower() == "disable" and not has_ssl:
+                params.append(("ssl", "disable"))
+                has_ssl = True
+            continue
+        if kl == "ssl":
+            has_ssl = True
+        if kl == "channel_binding":
+            continue
+        params.append((k, v))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), parts.fragment))
 
 
 class Settings(BaseSettings):
@@ -26,6 +65,8 @@ class Settings(BaseSettings):
 
     # Admin auth
     admin_api_key: str = "sk-tomato-admin-dev"
+    admin_session_ttl_seconds: int = 86400
+    admin_cookie_name: str = "tomato_admin_session"
 
     # Mandatory evaluation hooks
     enable_eval_hooks: bool = True
@@ -33,6 +74,8 @@ class Settings(BaseSettings):
     # Database (defaults to SQLite for zero-friction local dev; override with PostgreSQL+pgvector)
     database_url: str = "sqlite+aiosqlite:///./tomato_ai.db"
     database_sync_url: str = "sqlite:///./tomato_ai.db"
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
 
     # Redis
     redis_url: str = "redis://localhost:6379/0"
@@ -89,6 +132,8 @@ class Settings(BaseSettings):
     trace_consumer_group: str = "tomato-trace-workers"
     trace_worker_batch_size: int = 50
     enable_in_process_trace_consumer: bool = True
+    # Set to e.g. 30 on Upstash Free or set ENABLE_IN_PROCESS_TRACE_CONSUMER=false to save commands.
+    trace_poll_interval_seconds: float = 0.4
 
     @property
     def cors_origin_list(self) -> List[str]:

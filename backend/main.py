@@ -26,7 +26,12 @@ from backend.database.session import (
     init_db,
 )
 from backend.gateway.service import handle_chat_completion
-from backend.middleware.auth import authenticate_api_key
+from backend.middleware.auth import (
+    authenticate_api_key,
+    create_admin_session_token,
+    validate_request_origin,
+    verify_admin_session_token,
+)
 from backend.redis_client import redis_client
 from backend.tracing.pipeline import flush_traces_once
 
@@ -38,16 +43,19 @@ logger = logging.getLogger(__name__)
 
 
 async def _background_trace_loop(stop_event: asyncio.Event) -> None:
+    poll_interval = get_settings().trace_poll_interval_seconds
+    if poll_interval <= 0:
+        return
     while not stop_event.is_set():
         try:
             saved = await flush_traces_once(consumer_name="in-process-worker", count=50)
             if saved == 0:
-                await asyncio.sleep(0.4)
+                await asyncio.sleep(poll_interval)
         except asyncio.CancelledError:
             break
         except Exception as exc:
             logger.debug("In-process trace consumer error: %s", exc)
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(max(1.0, poll_interval))
 
 
 @asynccontextmanager
@@ -167,6 +175,52 @@ def create_app() -> FastAPI:
             for m in p.available_models or [p.default_model]:
                 models.append({"id": m, "object": "model", "owned_by": p.name})
         return {"object": "list", "data": models}
+
+    # Admin Session Auth (signed HttpOnly cookie for same-origin Vercel proxy + Render)
+    @application.post("/api/auth/login", tags=["Auth"])
+    async def admin_login(request: Request):
+        import secrets as _secrets
+
+        cfg = get_settings()
+        is_prod = cfg.app_env.lower() == "production"
+        if is_prod:
+            validate_request_origin(request)
+        body: Dict[str, Any] = await request.json()
+        provided = str(body.get("admin_key") or "")
+        if not cfg.admin_api_key or not _secrets.compare_digest(provided, cfg.admin_api_key):
+            return JSONResponse(
+                status_code=401,
+                content={"error": {"message": "Invalid admin credential.", "type": "authentication_error"}},
+            )
+        token = create_admin_session_token()
+        resp = JSONResponse(content={"authenticated": True})
+        resp.set_cookie(
+            key=cfg.admin_cookie_name,
+            value=token,
+            max_age=cfg.admin_session_ttl_seconds,
+            httponly=True,
+            secure=is_prod,
+            samesite="lax",
+            path="/",
+        )
+        return resp
+
+    @application.post("/api/auth/logout", tags=["Auth"])
+    async def admin_logout():
+        cfg = get_settings()
+        resp = JSONResponse(content={"authenticated": False})
+        resp.delete_cookie(key=cfg.admin_cookie_name, path="/")
+        return resp
+
+    @application.get("/api/auth/status", tags=["Auth"])
+    async def admin_auth_status(request: Request):
+        cfg = get_settings()
+        token = request.cookies.get(cfg.admin_cookie_name)
+        is_prod = cfg.app_env.lower() == "production"
+        return {
+            "authenticated": verify_admin_session_token(token),
+            "auth_required": is_prod,
+        }
 
     # Evaluation Hooks & Control Plane
     application.include_router(eval_hooks_router)

@@ -10,6 +10,7 @@ import {
   IndianRupee,
   KeyRound,
   LayoutDashboard,
+  LogOut,
   Menu,
   Route,
   Server,
@@ -18,7 +19,8 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, AuthRequiredError } from "@/lib/api";
+import { AdminLoginScreen } from "@/components/AdminLoginScreen";
 import { CacheAndPromptsView } from "@/components/CacheAndPromptsView";
 import { EvaluationsView } from "@/components/EvaluationsView";
 import { GatewayPlayground } from "@/components/GatewayPlayground";
@@ -109,6 +111,32 @@ export default function DashboardPage() {
   const [prompts, setPrompts] = useState<PromptItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+
+  const checkAuth = useCallback(async () => {
+    try {
+      const status = await apiFetch<{ authenticated: boolean; auth_required: boolean }>("/api/auth/status");
+      setAuthRequired(status.auth_required);
+      setAuthenticated(status.authenticated);
+    } catch {
+      // Allow UI to show connection error cleanly on overview if backend is unreachable
+      setAuthRequired(false);
+      setAuthenticated(true);
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await apiFetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // ignore
+    }
+    setAuthenticated(false);
+  }, []);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -131,6 +159,11 @@ export default function DashboardPage() {
       setCacheEntries(cc);
       setPrompts(pm);
     } catch (e) {
+      if (e instanceof AuthRequiredError) {
+        setAuthRequired(true);
+        setAuthenticated(false);
+        return;
+      }
       setError((e as Error).message);
     } finally {
       setLoading(false);
@@ -138,8 +171,26 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    checkAuth();
+  }, [checkAuth]);
+
+  useEffect(() => {
+    if (authChecked && (!authRequired || authenticated)) {
+      loadAll();
+    }
+  }, [authChecked, authRequired, authenticated, loadAll]);
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-navy-950 flex items-center justify-center text-sm text-slate-400">
+        Connecting to Tomato AI...
+      </div>
+    );
+  }
+
+  if (authRequired && !authenticated) {
+    return <AdminLoginScreen onAuthenticated={() => setAuthenticated(true)} />;
+  }
 
   return (
     <div className="min-h-screen flex bg-navy-950 text-slate-200">
@@ -235,7 +286,18 @@ export default function DashboardPage() {
 
         {/* Footer */}
         <div className="px-5 py-3.5 border-t border-slate-800/70 flex items-center justify-between text-[11px] text-slate-500">
-          <span>India AI Open</span>
+          {authRequired && authenticated ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 text-slate-400 hover:text-rose-300 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign Out
+            </button>
+          ) : (
+            <span>India AI Open</span>
+          )}
           <span className="px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400 font-mono text-[10px]">
             v1.0
           </span>

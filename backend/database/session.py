@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from backend.config import get_settings
+from backend.config import get_settings, normalize_async_database_url
 from backend.database.base import Base
 
 _engine: AsyncEngine | None = None
@@ -22,16 +22,17 @@ def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
+        db_url = normalize_async_database_url(settings.database_url)
         connect_args = {}
         engine_kwargs = {"echo": settings.debug, "future": True}
-        if settings.is_sqlite:
+        if db_url.startswith("sqlite"):
             connect_args = {"check_same_thread": False}
         else:
-            engine_kwargs["pool_size"] = 20
-            engine_kwargs["max_overflow"] = 30
+            engine_kwargs["pool_size"] = max(1, settings.db_pool_size)
+            engine_kwargs["max_overflow"] = max(0, settings.db_max_overflow)
             engine_kwargs["pool_pre_ping"] = True
         _engine = create_async_engine(
-            settings.database_url,
+            db_url,
             connect_args=connect_args,
             **engine_kwargs,
         )

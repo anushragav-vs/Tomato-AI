@@ -1,0 +1,74 @@
+# Production override for single-VM Ubuntu 24.04 deployment with host Caddy reverse proxy.
+# Usage:
+#   docker compose --env-file .env \
+#     -f infrastructure/docker-compose.yml \
+#     -f infrastructure/docker-compose.prod.yml \
+#     up -d --build
+#
+# Never overwrites the local development infrastructure/docker-compose.yml.
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set in .env}
+
+  redis:
+    ports: !reset []
+    command: ["redis-server", "--appendonly", "yes"]
+
+  backend:
+    ports: !override
+      - "127.0.0.1:8000:8000"
+    environment:
+      APP_ENV: production
+      DEBUG: "false"
+      ALLOW_MOCK_PROVIDERS: "false"
+      ALLOW_MOCK_FALLBACK: "false"
+      REDIS_FALLBACK_IN_MEMORY: "false"
+      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-true}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+      DATABASE_SYNC_URL: postgresql://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+      REDIS_URL: redis://redis:6379/0
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?GEMINI_API_KEY must be set in .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:?GROQ_API_KEY must be set in .env}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-latest}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?ADMIN_API_KEY must be set in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set to https://YOUR_DOMAIN}
+
+  trace-worker:
+    environment:
+      APP_ENV: production
+      REDIS_FALLBACK_IN_MEMORY: "false"
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+      REDIS_URL: redis://redis:6379/0
+
+  eval-worker:
+    environment:
+      APP_ENV: production
+      ALLOW_MOCK_PROVIDERS: "false"
+      ALLOW_MOCK_FALLBACK: "false"
+      REDIS_FALLBACK_IN_MEMORY: "false"
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+      REDIS_URL: redis://redis:6379/0
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?GEMINI_API_KEY must be set in .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:?GROQ_API_KEY must be set in .env}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-latest}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+
+  frontend:
+    ports: !override
+      - "127.0.0.1:3000:3000"
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL must be set to https://YOUR_DOMAIN}
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL must be set to https://YOUR_DOMAIN}

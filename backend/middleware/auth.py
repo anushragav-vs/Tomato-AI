@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import secrets
+import time
 from datetime import datetime, timezone
 from typing import Optional, Tuple
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -139,26 +142,115 @@ async def authenticate_api_key(
     return api_key, team
 
 
-def verify_admin_key(x_admin_key: Optional[str] = Header(default=None)) -> bool:
-    """Header guard for sensitive admin endpoints.
+def create_admin_session_token(ttl_seconds: Optional[int] = None) -> str:
+    """Create an HMAC-SHA256 signed admin session token (exp.nonce.sig)."""
+    settings = get_settings()
+    ttl = ttl_seconds if ttl_seconds is not None else settings.admin_session_ttl_seconds
+    exp = int(time.time()) + ttl
+    nonce = secrets.token_urlsafe(16)
+    payload = f"{exp}.{nonce}"
+    sig = hmac.new(
+        settings.secret_key.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload}.{sig}"
 
-    In APP_ENV=production, X-Admin-Key is mandatory.
-    In local development/competition dashboard mode, missing headers are permitted
-    for smooth UI access, while any provided key is verified in constant time.
+
+def verify_admin_session_token(token: Optional[str]) -> bool:
+    """Validate signature and expiry of an admin session token in constant time."""
+    if not token:
+        return False
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    exp_s, nonce, provided_sig = parts
+    try:
+        exp = int(exp_s)
+    except ValueError:
+        return False
+    if exp < int(time.time()):
+        return False
+    settings = get_settings()
+    expected_sig = hmac.new(
+        settings.secret_key.encode("utf-8"),
+        f"{exp_s}.{nonce}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return secrets.compare_digest(provided_sig, expected_sig)
+
+
+def validate_request_origin(request: Request) -> None:
+    """Validate Origin header against exact CORS_ORIGINS allowlist (CSRF protection).
+
+    Rejects missing, wildcard, or untrusted Origin headers with HTTP 403.
+    """
+    settings = get_settings()
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    allowed = {o.rstrip("/") for o in settings.cors_origin_list if o and o != "*"}
+    if not origin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error": {
+                    "message": "Missing Origin header for state-changing browser request.",
+                    "type": "csrf_error",
+                }
+            },
+        )
+    if origin not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error": {
+                    "message": "Untrusted Origin header rejected.",
+                    "type": "csrf_error",
+                }
+            },
+        )
+
+
+def verify_admin_key(
+    request: Request,
+    x_admin_key: Optional[str] = Header(default=None),
+) -> bool:
+    """Header/session guard for sensitive admin endpoints.
+
+    Accepts either:
+    1. Valid X-Admin-Key header (constant-time check, non-browser CLI clients), OR
+    2. Valid HMAC-signed HttpOnly admin session cookie (from POST /api/auth/login).
+       State-changing cookie-authenticated requests (POST/PUT/PATCH/DELETE) also
+       enforce strict Origin validation against CORS_ORIGINS in APP_ENV=production.
+
+    In APP_ENV=production, missing/invalid credentials are strictly rejected with HTTP 401.
+    In local development mode, missing credentials remain permitted for smooth local UI use.
     """
     settings = get_settings()
     if not settings.admin_api_key:
         return True
-    if x_admin_key is None:
-        if settings.app_env.lower() == "production":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error": {"message": "Missing X-Admin-Key header.", "type": "authentication_error"}},
-            )
-        return True
-    if not secrets.compare_digest(x_admin_key, settings.admin_api_key):
+
+    if x_admin_key is not None:
+        if secrets.compare_digest(x_admin_key, settings.admin_api_key):
+            return True
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": {"message": "Invalid admin key.", "type": "authentication_error"}},
+        )
+
+    session_token = request.cookies.get(settings.admin_cookie_name)
+    if session_token is not None:
+        if not verify_admin_session_token(session_token):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error": {"message": "Invalid or expired admin session.", "type": "authentication_error"}},
+            )
+        if settings.app_env.lower() == "production" and request.method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
+            validate_request_origin(request)
+        return True
+
+    if settings.app_env.lower() == "production":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error": {"message": "Admin authentication required.", "type": "authentication_error"}},
         )
     return True
